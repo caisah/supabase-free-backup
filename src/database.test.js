@@ -227,7 +227,8 @@ test('database: first failure prevents later commands', async () => {
     if (opts.args[0] === '--version') return { stdout: '2.114.0\n' };
     calls.push(opts.args[1] ?? opts.args[0]);
     if (opts.args[1] === 'diff') throw new Error('diff exploded');
-    if (opts.args.some((a) => path.basename(a) === 'schema.sql')) throw new Error('schema dump exploded');
+    if (opts.args.some((a) => path.basename(a) === 'schema.sql'))
+      throw new Error('schema dump exploded');
     return { stdout: null };
   }
   await assert.rejects(
