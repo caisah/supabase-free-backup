@@ -215,17 +215,24 @@ function buildManagedDiffCommand({ dbUrl, outDir }) {
 }
 
 /**
- * The full six-command dump order, declared once: roles, schema, the managed
- * auth/storage delta (position 3, contract: schema files precede it and the
- * migration-history dump follows), then migration history, then row data.
+ * The full six-command dump order, declared once: roles, then ALL row-data
+ * dumps, then the schema-class artifacts. Every command is its own pg_dump
+ * snapshot (`REPEATABLE READ`); no shared snapshot exists because pg_dumpall
+ * has no `--snapshot` and the managed `db diff` builds a local shadow DB.
+ * Deliberate drift bias: data first means a migration landing mid-dump leaves
+ * the schema a SUPERSET of the data (additive DDL restores cleanly, defaults
+ * fill the new columns) instead of a subset where the restore fails. The slow
+ * shadow-DB diff runs last so it never sits between the data and schema
+ * snapshots. Assumption: no DDL lands during the window; destructive DDL in
+ * the window still fails loudly at restore time, never silently.
  */
 const DUMP_COMMAND_ORDER = Object.freeze([
   'roles',
-  'schema',
-  'managed',
-  'migrationHistorySchema',
   'migrationHistoryData',
   'databaseData',
+  'migrationHistorySchema',
+  'schema',
+  'managed',
 ]);
 
 /**

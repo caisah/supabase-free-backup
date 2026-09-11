@@ -96,34 +96,6 @@ test('database: exact executable and argument arrays for every command', async (
       name: 'roles',
       args: ['db', 'dump', '--db-url', DB_URL, '--file', paths.roles, '--role-only'],
     },
-    { name: 'schema', args: ['db', 'dump', '--db-url', DB_URL, '--file', paths.schema] },
-    {
-      name: 'managed',
-      args: [
-        'db',
-        'diff',
-        '--db-url',
-        DB_URL,
-        '--schema',
-        'auth,storage',
-        '--use-migra',
-        '--output-format',
-        'text',
-      ],
-    },
-    {
-      name: 'historySchema',
-      args: [
-        'db',
-        'dump',
-        '--db-url',
-        DB_URL,
-        '--file',
-        paths.historySchema,
-        '--schema',
-        'supabase_migrations',
-      ],
-    },
     {
       name: 'historyData',
       args: [
@@ -156,6 +128,34 @@ test('database: exact executable and argument arrays for every command', async (
         'storage.vector_indexes',
       ],
     },
+    {
+      name: 'historySchema',
+      args: [
+        'db',
+        'dump',
+        '--db-url',
+        DB_URL,
+        '--file',
+        paths.historySchema,
+        '--schema',
+        'supabase_migrations',
+      ],
+    },
+    { name: 'schema', args: ['db', 'dump', '--db-url', DB_URL, '--file', paths.schema] },
+    {
+      name: 'managed',
+      args: [
+        'db',
+        'diff',
+        '--db-url',
+        DB_URL,
+        '--schema',
+        'auth,storage',
+        '--use-migra',
+        '--output-format',
+        'text',
+      ],
+    },
   ];
   assert.equal(calls.length, 6);
   calls.forEach((call, i) => {
@@ -166,14 +166,14 @@ test('database: exact executable and argument arrays for every command', async (
     assert.equal(call.shell, undefined, `shell flag never set for ${expected[i].name}`);
   });
   // Exact vector exclusions and migration-history separation.
-  const dataCall = calls[5];
+  const dataCall = calls[2]; // databaseData
   assert.deepEqual(
     dataCall.args.filter((a) => a === '--exclude'),
     ['--exclude', '--exclude'],
   );
   assert.ok(!dataCall.args.some((a) => a.includes('supabase_migrations')));
-  assert.ok(calls[4].args.includes('--schema'));
-  assert.ok(calls[4].args.includes('supabase_migrations'));
+  assert.ok(calls[3].args.includes('--schema')); // migration-history schema
+  assert.ok(calls[3].args.includes('supabase_migrations'));
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -214,7 +214,7 @@ test('database: commands run sequentially in the documented order', async () => 
     dockerPath: fakeDocker(),
     run,
   });
-  assert.deepEqual(order, ['dump', 'dump', 'diff', 'dump', 'dump', 'dump']);
+  assert.deepEqual(order, ['dump', 'dump', 'dump', 'dump', 'dump', 'diff']);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -227,6 +227,7 @@ test('database: first failure prevents later commands', async () => {
     if (opts.args[0] === '--version') return { stdout: '2.114.0\n' };
     calls.push(opts.args[1] ?? opts.args[0]);
     if (opts.args[1] === 'diff') throw new Error('diff exploded');
+    if (opts.args.some((a) => path.basename(a) === 'schema.sql')) throw new Error('schema dump exploded');
     return { stdout: null };
   }
   await assert.rejects(
@@ -239,9 +240,9 @@ test('database: first failure prevents later commands', async () => {
         dockerPath: fakeDocker(),
         run,
       }),
-    /diff exploded/,
+    /schema dump exploded/,
   );
-  assert.deepEqual(calls, ['dump', 'dump', 'diff']);
+  assert.deepEqual(calls, ['dump', 'dump', 'dump', 'dump', 'dump']);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -316,21 +317,21 @@ test('database: buildDumpCommands is a pure builder with exact shape', () => {
   const names = commands.map((c) => c.name);
   assert.deepEqual(names, [
     'roles',
-    'schema',
-    'managed',
-    'migrationHistorySchema',
     'migrationHistoryData',
     'databaseData',
+    'migrationHistorySchema',
+    'schema',
+    'managed',
   ]);
   assert.deepEqual(
     commands.map((c) => c.label),
     [
       'roles',
-      'database schema',
-      'managed auth/storage schema',
-      'migration-history schema',
       'migration-history data',
       'database data',
+      'migration-history schema',
+      'database schema',
+      'managed auth/storage schema',
     ],
     'every command must carry its fixed human-readable progress label',
   );
@@ -431,16 +432,16 @@ test('database: runDumps reports preflight and every dump success in exact order
     'completed Supabase CLI/Docker preflight',
     'starting logical dump 1/6: roles',
     'completed logical dump 1/6: roles',
-    'starting logical dump 2/6: database schema',
-    'completed logical dump 2/6: database schema',
-    'starting logical dump 3/6: managed auth/storage schema',
-    'completed logical dump 3/6: managed auth/storage schema',
+    'starting logical dump 2/6: migration-history data',
+    'completed logical dump 2/6: migration-history data',
+    'starting logical dump 3/6: database data',
+    'completed logical dump 3/6: database data',
     'starting logical dump 4/6: migration-history schema',
     'completed logical dump 4/6: migration-history schema',
-    'starting logical dump 5/6: migration-history data',
-    'completed logical dump 5/6: migration-history data',
-    'starting logical dump 6/6: database data',
-    'completed logical dump 6/6: database data',
+    'starting logical dump 5/6: database schema',
+    'completed logical dump 5/6: database schema',
+    'starting logical dump 6/6: managed auth/storage schema',
+    'completed logical dump 6/6: managed auth/storage schema',
   ]);
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -481,10 +482,14 @@ test('database: failed command leaves its start unmatched and blocks later comma
       return true;
     },
   );
-  assert.deepEqual(calls, ['dump', 'dump', 'diff']);
-  assert.ok(progress.includes('starting logical dump 3/6: managed auth/storage schema'));
-  assert.ok(!progress.includes('completed logical dump 3/6: managed auth/storage schema'));
-  assert.ok(!progress.some((m) => m.includes('migration-history') || m.includes('database data')));
+  assert.deepEqual(calls, ['dump', 'dump', 'dump', 'dump', 'dump', 'diff']);
+  assert.ok(progress.includes('starting logical dump 6/6: managed auth/storage schema'));
+  assert.ok(!progress.includes('completed logical dump 6/6: managed auth/storage schema'));
+  assert.equal(
+    progress[progress.length - 1],
+    'starting logical dump 6/6: managed auth/storage schema',
+    'the failed diff must be the last progress message',
+  );
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -524,7 +529,7 @@ test('database: dumpDatabase reports validation immediately after dump completio
     onProgress: (message) => progress.push(message),
   });
   assert.equal(result.cliVersion, '2.114.0');
-  const completeIndex = progress.indexOf('completed logical dump 6/6: database data');
+  const completeIndex = progress.indexOf('completed logical dump 6/6: managed auth/storage schema');
   assert.ok(completeIndex !== -1);
   assert.deepEqual(progress.slice(completeIndex + 1), [
     'starting dump output validation',
