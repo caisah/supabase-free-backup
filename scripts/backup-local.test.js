@@ -542,6 +542,9 @@ test('backup-local: logs reveal only environment, state, ID, and path', async ()
   const { logger, text } = captureLogger();
   await runOnce({ repoRoot, runAt: T1, logger });
   const log = text();
+  // The final status line includes the snapshot path (under the random tmp root);
+  // strip it so random tmpdir digits cannot collide with the leaked-secret checks.
+  const logWithoutPath = log.replaceAll(repoRoot, '<repoRoot>');
   assert.ok(log.includes('backup:local: created snapshot'), 'status line is logged');
   assert.ok(log.includes(ID1), 'retained snapshot id is logged');
   for (const secret of [
@@ -553,7 +556,7 @@ test('backup-local: logs reveal only environment, state, ID, and path', async ()
     'formatVersion',
     'contentSha256',
   ]) {
-    assert.ok(!log.includes(secret), `log leaked: ${secret}`);
+    assert.ok(!logWithoutPath.includes(secret), `log leaked: ${secret}`);
   }
   fs.rmSync(repoRoot, { recursive: true, force: true });
 });
